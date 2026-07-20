@@ -618,6 +618,107 @@ updated(){
 
 - **`template` 屬性**：元件定義物件裡可以直接寫一個 `template` 字串欄位，把 HTML 樣版寫在 JS 裡面（我們在 `SimpleCounter.js` 已經用過這個寫法）。好處是同一份元件定義可以重複拿去 `mount`/`unmount`，方便做「動態掛載、動態卸載」的練習。
 
+## 4.15 補充 Q&A：生命週期與 computed 常見疑問
+
+### `createApp()` 跟 `created` 有關係嗎？
+
+沒有直接關係，只是剛好都叫 "create"，容易搞混：
+
+- **`createApp()`**：你**主動呼叫**的 API，只呼叫一次，作用是「把元件定義物件變成一個真正的 Vue App」。就像「決定要開一家店」這個動作本身。
+- **`created`**：Vue **內部自動**幫你跑 `app.mount()` 的過程中，依序經過 `beforeCreate → created → beforeMount → mounted` 時，順便觸發的其中一站，不是你主動按的按鈕。
+
+關係是「因果」：你呼叫 `createApp().mount()`，才會**觸發**整串生命週期（包含 `created`），但兩者是不同層次的東西。
+
+### `mount` 動作、`mounted` 鉤子、`updated` 鉤子，差在哪？
+
+- **`app.mount("#app")`**：你主動呼叫的動作，只做一次，把元件第一次塞進真實網頁。
+- **`mounted`**：對應「畫面第一次出現在網頁上」，元件一輩子只會出生一次，所以**只執行一次**。
+- **`updated`**：對應「畫面重畫完成」，只要資料變動造成重新渲染，就會再觸發一次，可以發生 **0 次到無限多次**，且一定排在 `mounted` 之後才可能出現。
+
+```
+app.mount("#app")            ← 你按下去的動作，只按一次
+      │
+beforeMount → mounted        ← 自動經過，只發生一次
+      │
+      │（之後只要資料變了...）
+      ▼
+beforeUpdate → updated       ← 每次資料變動都會再經過一次，可重複發生
+beforeUpdate → updated
+      ...
+```
+
+### 生命週期鉤子的常見運用時機
+
+| 鉤子 | 常見用途 |
+|---|---|
+| `created` | 發 API 請求抓資料、初始化跟畫面無關的邏輯（此時資料已就緒，但 DOM 還沒生成，不能做） |
+| `mounted` | 操作真實 DOM（第三方套件如圖表庫、地圖）、手動 focus 輸入框、量測元素尺寸、綁定 `window`/`document` 事件、啟動計時器 |
+| `updated` | 畫面重畫後重新校正尺寸、跟第三方套件同步。⚠️ 少用，容易在裡面改資料又觸發下一輪 `updated`，造成無限迴圈 |
+| `beforeUnmount` / `unmounted` | 清理善後：清掉 `mounted` 時設的 `setInterval`/`setTimeout`、移除事件監聽、取消 API 請求或斷開連線，避免記憶體洩漏 |
+
+**常見新手 bug**：在 `mounted` 開了計時器，卻忘記在 `unmounted` 清掉：
+
+```javascript
+mounted(){
+  this.timer = setInterval(() => { this.count++ }, 1000);
+},
+unmounted(){
+  clearInterval(this.timer); // 沒寫這行，元件消失後計時器還是會在背景繼續跑
+}
+```
+
+### `computed` 跟 `updated` 差在哪？
+
+兩者**根本不是同一種東西**：`computed` 是一份「資料」，`updated` 是一個「動作（鉤子）」。
+
+| | `computed` | `updated` |
+|---|---|---|
+| 它是什麼 | 一個**資料**（給畫面用的值） | 一個**動作**（生命週期鉤子） |
+| 用途 | 從其他資料「算出一個新值」 | 畫面重畫完之後「順便做點事」 |
+| 有沒有回傳值 | 有，`return` 的值就是它的內容 | 沒有，只是執行一段程式碼 |
+| 有沒有快取 | 有，依賴沒變就不重算 | 沒有這個概念，每次重畫都跑 |
+| 畫面上怎麼用 | 像變數一樣直接用 `{{ fullName }}` | 畫面上看不到它，純粹是背景邏輯 |
+
+### computed 的使用口訣與常見情境
+
+判斷要不要用 `computed`，問自己一句話：**「這個值可不可以從其他現有的資料，用一個算式直接得出來？」**
+
+- 可以 → 用 `computed`（自動同步，不會忘記手動更新）
+- 不行，是使用者直接輸入或操作出來的原始值 → 用 `data`
+
+不用 computed（容易忘記手動同步，造成資料不一致）：
+```javascript
+data(){
+  return { firstName: "小明", lastName: "王", fullName: "王小明" }; // 手動維護
+},
+methods: {
+  changeFirstName(newName){
+    this.firstName = newName;
+    this.fullName = this.lastName + newName; // 每個改到 firstName 的地方都要記得同步
+  }
+}
+```
+
+改用 computed（自動同步）：
+```javascript
+data(){
+  return { firstName: "小明", lastName: "王" };
+},
+computed: {
+  fullName(){
+    return this.lastName + this.firstName; // 依賴一變就自動重算，不用手動 return() 呼叫
+  }
+}
+```
+
+常見情境：
+- 篩選列表：`activeUsers(){ return this.users.filter(u => u.active); }`
+- 排序列表：`sortedItems(){ return [...this.items].sort((a, b) => a.price - b.price); }`
+- 計算總金額：`totalPrice(){ return this.cart.reduce((sum, item) => sum + item.price * item.qty, 0); }`
+- 判斷是否全選（`v_model_checkbox_o.html` 的 `isCheckAll`）：永遠可以從 `checkedItems` 和 `items` 算出來，不用另開 `data` 存。
+
+**不要用 computed 的情況**：如果是「資料變了之後要去做一件事」（發 API、console.log、操作 DOM），那是 `watch` 的工作，不是 computed——computed 只負責「算出值」，不該拿來做副作用。
+
 ---
 
 ## 小結
@@ -628,3 +729,316 @@ updated(){
 4. **`v-if` 整個拆掉重建、`v-show` 只是藏起來**；`v-for` 記得加 `:key`；`v-for` 跟 `v-if` 不要同時寫在同一標籤上。
 5. **`v-model` 是雙向綁定的語法糖**，不同表單元素綁到的資料型態不一樣（字串、布林、陣列⋯）。
 6. **生命週期**是元件從建立到銷毀的固定流程（`created` → `mounted` → `updated` → `unmounted`），需要在特定時機做事（尤其是「畫面更新完再做事」）就掛對應的鉤子。
+
+---
+
+# 第五章：Vue 元件
+
+來源：https://docs.webmix.cc/vue3/5-vue-yuan-jian
+
+## 5.1 建立及使用元件
+
+- **元件（Component）** 就是把一段「畫面 + 邏輯」包成一個可以重複使用的積木，之後要用就直接把積木拿出來拼，不用每次都重新寫一遍。
+- **全域註冊**：用 `app.component("名稱", 元件物件)` 註冊過一次，整個 App 裡任何地方都可以直接用這個元件標籤。
+
+  ```javascript
+  // TextOnly.js
+  export default {
+    template: "<p>這是 TextOnly 元件的段落文字</p>"
+  };
+  ```
+  ```javascript
+  import TextOnly from "./components/TextOnly.js";
+  const app = Vue.createApp({});
+  app.component("TextOnly", TextOnly); // 全域註冊
+  app.mount("#app");
+  ```
+  ```html
+  <text-only></text-only>
+  ```
+
+- **區域註冊**：把元件放進某個「父元件」的 `components` 選項裡，這個元件就**只有這個父元件能用**，別的地方用不到。適合「只有某個特定畫面才需要」的元件，避免全域塞太多用不到的東西。
+
+  ```javascript
+  // ButtonCounterParent.js
+  import ButtonCounter from "./ButtonCounter.js";
+  export default {
+    components: { ButtonCounter },   // 只在這個父元件裡可以用 <button-counter>
+    template: `<div><button-counter></button-counter></div>`
+  };
+  ```
+
+- **要在頁面上使用一個區域元件，三個步驟**：
+  1. `import` 進來：`import ButtonCounterParent from "./components/ButtonCounterParent.js";`
+  2. 註冊（可全域可區域）：`app.component("ButtonCounterParent", ButtonCounterParent);`
+  3. 樣板裡使用：`<button-counter-parent></button-counter-parent>`
+
+- **元件標籤命名**：可以混用「連字號小寫（kebab-case）」或「駝峰式大寫開頭（PascalCase）」，也可以寫成「自我封閉標籤」或「開始/結束成對標籤」，總共 4 種寫法效果一樣：
+  ```html
+  <button-counter></button-counter>
+  <button-counter />
+  <ButtonCounter></ButtonCounter>
+  <ButtonCounter />
+  ```
+
+## 5.2 元件上的屬性 - props
+
+- **`props`** 是「父元件傳資料給子元件」的管道，子元件在標籤上開放哪些「屬性」可以被外部塞值進來。
+
+  ```javascript
+  // 子元件
+  export default {
+    props: ['greetMsg'],
+    template: `<p>{{ greetMsg }}</p>`
+  };
+  ```
+
+- **命名慣例**：JS 裡宣告用駝峰式（`greetMsg`），但 HTML 標籤上要改用連字號小寫（`greet-msg`），這是 HTML 屬性不分大小寫的天生限制，Vue 會自動幫你互轉。
+
+  ```html
+  <text-only greet-msg="哈囉"></text-only>
+  ```
+
+- **元件內部怎麼讀 props**：
+  - Options API：直接 `this.greetMsg`
+  - Composition API：`setup(props)` 的第一個參數就是 props，讀 `props.greetMsg`
+
+- **靜態 props vs 動態 props**：
+  - 靜態：直接寫死字串 `greet-msg="哈囉"`
+  - 動態：用 `:`（`v-bind`）綁父元件自己的資料，資料變、子元件收到的值也跟著變
+    ```html
+    <text-only :greet-msg="myMessage"></text-only>
+    ```
+
+## 5.3 練習：分頁器（Paginator）
+
+用一個「分頁元件」的練習，把 5.1（建立元件）+ 5.2（props）+ 4.6（computed）三個概念兜在一起：
+
+1. **第一步：照著靜態畫面做出元件**——先有一份寫死的分頁 HTML（上一頁/下一頁箭頭 + 數字按鈕 1~10），把它原封不動包成 `components/ThePaginator.js`，掛載到 `#paginator_block`。這步驟只是把「畫面」搬進元件裡，還沒有動態邏輯。
+
+2. **第二步：加上 props 跟 computed，讓它變成真的能用的分頁器**：
+   - 開放三個 props：
+     - `total-items`：資料總筆數
+     - `items-per-page`：每頁要顯示幾筆
+     - `current-page`：目前在第幾頁
+   - 用 `computed` 算出 `totalPages`（總共有幾頁）：
+     ```javascript
+     props: ['totalItems', 'itemsPerPage', 'currentPage'],
+     computed: {
+       totalPages(){
+         return Math.ceil(this.totalItems / this.itemsPerPage);
+       }
+     }
+     ```
+   - 樣版裡的頁碼按鈕改成依 `totalPages` 用 `v-for` 動態產生，不再是寫死的 1~10。
+
+**重點**：這題示範了元件開發的典型流程——先做出「畫面骨架」，再用 `props` 決定「外部可以餵給它什麼資料」，最後用 `computed` 把資料換算成畫面需要的呈現值。
+
+## 5.4 元件上的事件 - Events
+
+- Props 是「父傳資料給子」的單向管道，但如果**子元件想通知父元件發生了什麼事**（例如按了按鈕），就要靠 **自訂事件**。
+- **`emits`**：在子元件宣告「我會發出哪些事件」（跟 `props` 宣告「我能收哪些資料」是對稱的概念）。
+- **`$emit`**：在子元件內部，時機到了就「觸發」這個事件。
+
+  ```javascript
+  // ButtonOnly.js
+  export default {
+    emits: ['myEvent'],
+    methods: {
+      handleClick(e){
+        this.$emit('myEvent', e, '其它資料'); // 觸發事件，可以附帶參數
+      }
+    },
+    template: `<button @click="handleClick">按我</button>`
+  };
+  ```
+
+- **父元件監聽子元件事件**：跟監聽原生 DOM 事件的 `@` 語法一模一樣，只是事件名稱換成你自訂的：
+  ```html
+  <button-only @my-event="test"></button-only>
+  ```
+  ```javascript
+  methods: {
+    test(e, myData){
+      console.log(e, myData); // 依序收到 $emit 傳出來的參數
+    }
+  }
+  ```
+
+- 事件也能加修飾符，例如 `.once`：`@my-event.once="test"`，只處理第一次觸發。
+- **官方建議**：`emits` 雖然不寫也能動（不像 `props` 沒宣告就完全收不到值），但官方建議還是要寫，理由是**方便其他人讀程式碼時，一眼就看出這個元件會發出哪些事件**（自我文件化）。
+
+## 5.5 練習：頁籤（Tabs）
+
+用「頁籤切換」練習動態元件的概念：
+
+- **`<component :is="元件名稱">`**：Vue 內建的特殊標籤，`:is` 綁的值是「元件名稱字串」，Vue 會即時把畫面換成該名稱對應的元件。這是「動態切換要顯示哪個元件」的標準做法。
+
+- **實作步驟**：
+  1. 用 `v-for` 迴圈跑出頁籤按鈕，被選到的按鈕加上 `active` class，點擊時更新 `currentTab` 這個資料。
+  2. 分別註冊三個內容元件：`tab1_content`、`tab2_content`、`tab3_content`（各自的 `template` 就是該頁籤要顯示的內容）。
+  3. 用 `computed` 算出「目前應該顯示哪個元件的名稱」，通常是把 `currentTab` 的值跟固定字串拼起來：
+     ```javascript
+     computed: {
+       current_tab_component(){
+         return this.currentTab + '_content'; // 例如 "tab1" + "_content" = "tab1_content"
+       }
+     }
+     ```
+  4. 樣版裡用算出來的名稱動態渲染：
+     ```html
+     <component :is="current_tab_component"></component>
+     ```
+
+**重點**：這題把「一組按鈕決定狀態」→「用 computed 把狀態換算成一個字串」→「用 `<component :is>` 依這個字串動態渲染對應元件」串起來，是很常見的頁籤/分頁內容切換模式。
+
+## 5.6 Fallthrough Attributes（穿透屬性）
+
+- 白話理解：如果你在元件標籤上寫了一個屬性，但這個屬性**沒有被子元件宣告成 `props`**，Vue 不會直接丟掉它，而是**自動把它「流」到子元件樣板裡的根元素**上（例如 `class`、`id`、原生 HTML 屬性）。
+
+  ```javascript
+  // FallthroughButton.js（沒有宣告 class 相關的 prop）
+  export default {
+    template: `<button>按我</button>`
+  };
+  ```
+  ```html
+  <fallthrough-button class="large"></fallthrough-button>
+  ```
+  結果會自動變成：
+  ```html
+  <button class="large">按我</button>
+  ```
+  即使 `FallthroughButton` 內部完全沒寫任何跟 `class` 有關的邏輯，Vue 也會自動幫你把 `class="large"` 接到樣板的根元素上。
+
+- **關閉這個自動行為**：在元件選項加上 `inheritAttrs: false`，這樣屬性就不會自動流過去，改由你自己決定要接到哪個元素上。
+- **手動存取穿透過來的屬性**：用 `$attrs`。
+  ```javascript
+  export default {
+    inheritAttrs: false,
+    mounted(){
+      console.log(this.$attrs.class); // 手動讀取外部傳進來、沒被宣告成 prop 的屬性
+    },
+    template: `<div><span class="icon"></span><div v-bind="$attrs">文字區塊</div></div>`
+    // 手動把 $attrs 綁到想要的元素，例如變成 <div class="large">文字區塊</div>
+  };
+  ```
+
+**重點**：這是「props 沒接住的屬性，何去何從」的機制——預設會自動貼到根元素，需要更細膩控制（例如貼到根元素以外的地方）才需要關掉自動行為、改手動處理。
+
+## 5.7 Slots（插槽）
+
+- **基本用法**：`<slot>` 是子元件樣板裡「挖一個洞」，讓父元件可以把**內容（HTML 片段，不只是資料）**塞進這個洞裡。
+  ```javascript
+  // FancyButton.js
+  export default {
+    template: `<button class="fancy-btn"><slot>預設文字</slot></button>`
+  };
+  ```
+  ```html
+  <fancy-button>點我</fancy-button>
+  <!-- 洞裡塞了「點我」，最終畫面：<button class="fancy-btn">點我</button> -->
+
+  <fancy-button></fancy-button>
+  <!-- 父元件沒塞內容，就顯示 <slot> 裡寫的預設文字：<button class="fancy-btn">預設文字</button> -->
+  ```
+  - `<slot>` 標籤裡面寫的內容，就是「父元件沒有提供內容時的預設值」。
+
+- **具名插槽（Named Slots）**：一個元件如果要挖「不只一個洞」，每個洞要取名字區分，沒取名字的洞名字預設叫 `default`。
+  ```javascript
+  // BaseLayout.js
+  export default {
+    template: `
+      <div class="header"><slot name="header"></slot></div>
+      <div class="main"><slot></slot></div>
+      <div class="footer"><slot name="footer"></slot></div>
+    `
+  };
+  ```
+  父元件用 `v-slot:洞名稱`（簡寫 `#洞名稱`）搭配 `<template>` 指定要塞進哪個洞：
+  ```html
+  <base-layout>
+    <template #header><h1>標題區</h1></template>
+    <p>這段沒指定名稱，會自動塞進沒取名的 default 洞</p>
+    <template #footer><p>頁尾區</p></template>
+  </base-layout>
+  ```
+
+- **作用域插槽（Slot Props）**：更進階的用法，子元件不只讓父元件塞內容，還可以**把自己內部的資料，透過 slot 標籤上的屬性「傳回」給父元件用**。
+  ```javascript
+  // FancyList.js
+  export default {
+    template: `
+      <li v-for="item in items" :key="item.id">
+        <slot :itemData="item"></slot>
+      </li>
+    `
+  };
+  ```
+  父元件用 `v-slot:洞名稱="接收用的變數名"` 接住子元件傳回來的資料：
+  ```html
+  <fancy-list>
+    <template v-slot:default="slotProps">
+      {{ slotProps.itemData.title }}
+    </template>
+  </fancy-list>
+  ```
+
+**重點**：三種 slot 是由淺入深的關係——基本 slot（塞內容+預設值）→ 具名 slot（一個元件挖多個洞）→ 作用域 slot（子元件的資料也能透過洞傳回來給父元件用）。
+
+## 5.8 Provide 及 Inject 概念
+
+- **要解決的問題（Prop Drilling）**：正常資料要往下傳，得靠 `props` 一層一層往下遞，即使中間的元件根本用不到這份資料，也得幫忙「代轉」一手，元件層級一多，會很麻煩、很囉唆。
+
+  ```
+  祖先元件（有資料）
+        │ props 往下傳
+        ▼
+  中間元件（自己用不到，但還是要幫忙轉一手）
+        │ props 繼續往下傳
+        ▼
+  後代元件（真正要用資料的地方）
+  ```
+
+- **解法：`provide` + `inject`**：祖先元件用 `provide()` 把資料「攤開放著」，底下**不管隔幾層**的任何後代元件，只要用 `inject()` 講出對應的名字，就能直接拿到，不需要中間元件手動代傳。
+
+  ```javascript
+  // 祖先元件 PostContent.js
+  export default {
+    data(){ return { msg: "哈囉" }; },
+    provide(){
+      return { msg: this.msg }; // 攤開提供給後代用
+    }
+  };
+  ```
+  ```javascript
+  // 後代元件 PostMsg.js（不管隔幾層都能拿到）
+  export default {
+    inject: ['msg'],
+    template: `<p>{{ msg }}</p>`
+  };
+  ```
+
+- **⚠️ 響應式陷阱**：上面 `provide(){ return { msg: this.msg } }` 這樣寫，傳出去的只是「當下那一刻的值」，之後 `this.msg` 變了，後代元件拿到的 `msg` **不會**跟著更新。要讓資料保持響應式（之後改了，後代也會同步更新），要用 `Vue.computed()` 包起來再 provide：
+
+  ```javascript
+  provide(){
+    return {
+      msg: Vue.computed(() => this.msg) // 包成 computed，才會保持響應式連動
+    };
+  }
+  ```
+
+**重點**：`props` 適合「一層或少數幾層」的資料傳遞；當元件層級很深、中間元件都用不到卻要幫忙轉傳資料時，才換用 `provide`/`inject`，且要記得包 `computed` 才不會失去響應性。
+
+---
+
+## 小結
+
+1. **元件**是把畫面+邏輯包成可重複使用的積木，註冊分**全域**（到處能用）跟**區域**（只有指定的父元件能用）。
+2. **`props`** 是父傳資料給子的單向管道，JS 用駝峰式命名、HTML 標籤用連字號命名，可綁靜態值或動態值。
+3. **`emits` + `$emit`** 是子元件通知父元件「發生了什麼事」的機制，跟 `props` 方向相反、概念對稱。
+4. **`<component :is="...">`** 能依資料動態切換要渲染的元件，是頁籤、多頁內容切換的標準做法。
+5. **Fallthrough Attributes**：沒被宣告成 prop 的屬性，預設會自動流到子元件樣板的根元素，`inheritAttrs: false` + `$attrs` 可以關閉並手動控制。
+6. **Slots** 讓父元件把「內容」（不只是資料）塞進子元件樣板裡挖好的洞，具名 slot 可以挖多個洞，作用域 slot 還能讓子元件把自己的資料傳回給父元件使用。
+7. **`provide`/`inject`** 解決「中間元件要代轉資料」的麻煩（prop drilling），讓祖先直接把資料攤給任意深度的後代用，記得包 `Vue.computed()` 才能保持響應式。
