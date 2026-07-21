@@ -805,6 +805,45 @@ computed: {
   2. 註冊（可全域可區域）：`app.component("ButtonCounterParent", ButtonCounterParent);`
   3. 樣板裡使用：`<button-counter-parent></button-counter-parent>`
 
+### 5.1 補充：`app.component("TextOnly", TextOnly)` 這行到底在幹嘛
+
+拆開三行一起看，會更清楚每一步在做什麼：
+
+```javascript
+import TextOnly from "./components/TextOnly.js";  // 第 1 步
+const app = Vue.createApp({});                     // 第 2 步
+app.component("TextOnly", TextOnly);                // 第 3 步
+```
+
+**第 1 步：`import` 只是把檔案內容搬進 JS 世界**
+
+這行執行完，`TextOnly` 只是一個**普通的 JS 變數**，內容是 `TextOnly.js` 裡 `export default` 出來的物件（例如 `{ template: "<p>...</p>" }`）。到這裡為止，**Vue 完全不知道這個東西的存在**，更不知道網頁上寫的 `<text-only></text-only>` 標籤跟這個 JS 變數有什麼關係——兩者現在是互不相干的兩個世界（一個是 JS 變數，一個是 HTML 標籤）。
+
+**第 3 步：`app.component(...)` 才是真正「牽線」的動作**
+
+```javascript
+app.component("TextOnly", TextOnly);
+//            └────┬────┘  └───┬──┘
+//         第一個參數：      第二個參數：
+//         字串，「以後      剛剛 import 進來的
+//         樣版裡看到這個    「元件定義物件」本人
+//         名字」
+```
+
+這行是在跟 Vue 說：「你的樣版解析器以後如果看到叫這個名字的標籤，內容就是這個物件」——把「名字」和「內容」兩者對應起來的登記動作。
+
+**比喻**：`import` 就像「把一份文件從隨身碟複製到電腦桌面」——文件確實在電腦裡了，但公司系統（Vue 的樣版解析器）還完全不認識它。`app.component("TextOnly", TextOnly)` 就像「拿這份文件去給行政人員登記：以後只要看到『TextOnly』這個代號，就是在指這份文件」——這樣公司系統之後查到這個代號，才對得上內容。
+
+**為什麼一定要這一步，不能 `import` 完就直接用**：因為 HTML 樣版（`<text-only></text-only>`）跟 JS 變數是兩個不同的世界，Vue 解析樣版時看到 `<text-only>` 這幾個字，**不會自動去猜**它對應哪個 JS 變數，必須靠 `app.component()` 手動把對應關係講清楚。
+
+**補充：兩個名字可以取不同的**，範例裡字串跟變數剛好都叫 `TextOnly` 只是方便對照：
+```javascript
+app.component("MyText", TextOnly); // 註冊的名字改成 MyText
+```
+```html
+<my-text></my-text> <!-- HTML 標籤就要跟著改用 MyText -->
+```
+
 - **元件標籤命名**：可以混用「連字號小寫（kebab-case）」或「駝峰式大寫開頭（PascalCase）」，也可以寫成「自我封閉標籤」或「開始/結束成對標籤」，總共 4 種寫法效果一樣：
   ```html
   <button-counter></button-counter>
