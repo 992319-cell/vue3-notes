@@ -852,6 +852,70 @@ app.component("MyText", TextOnly); // 註冊的名字改成 MyText
   <ButtonCounter />
   ```
 
+### 5.1 補充二：全域跟區域註冊，範例檔看起來一樣是因為差異藏在更深一層
+
+以 `component1.html` 的實際練習檔為例：
+
+```javascript
+// component1.html（root app）
+import TextOnly from "./components/TextOnly.js";
+import ButtonCounterParent from "./components/ButtonCounterParent.js";
+
+app.component("TextOnly", TextOnly);                      // 全域註冊
+app.component("ButtonCounterParent", ButtonCounterParent); // 也是全域註冊！
+```
+
+如果只看 root app 這一層，會發現 `TextOnly` 跟 `ButtonCounterParent` 的載入、註冊、使用方式**寫法一模一樣**——這不是錯覺，因為 `ButtonCounterParent` 對 root app 來說**真的也是全域註冊**。**真正的「區域註冊」藏在 `ButtonCounterParent.js` 檔案內部**，要打開那個檔案才看得到：
+
+```javascript
+// ButtonCounterParent.js
+import ButtonCounter from "./ButtonCounter.js";
+export default {
+  components: { ButtonCounter },   // 區域註冊：註冊對象是「這個元件自己」，不是 app
+  template: `
+    <div>
+      <h1>這是按鈕父層元件</h1>
+      <button-counter></button-counter>
+    </div>
+  `
+}
+```
+
+**兩者的差異不是「怎麼寫」，是「註冊完之後，誰能用這個標籤」**：
+
+| | 全域註冊 `app.component()` | 區域註冊 `components: {...}` |
+|---|---|---|
+| 註冊在誰身上 | 整個 `app`（根應用程式） | 某一個特定元件自己 |
+| 誰能用這個標籤 | 任何地方的樣版都能用（root、其他元件內部都行） | 只有註冊它的那個元件自己的樣版能用 |
+
+`component1.html` 的 root app 從頭到尾**只認識 `TextOnly` 跟 `ButtonCounterParent`**（因為只有這兩個在 `app` 上註冊過）。`ButtonCounter` 這個名字，root app 完全不認識，它只活在 `ButtonCounterParent` 自己的世界裡。
+
+**可驗證的實驗**：如果直接在 `component1.html` 的 `#my_block` 裡加一行 `<button-counter></button-counter>`（不是 `button-counter-parent`），畫面會是**空白**，因為 `button-counter` 從沒被註冊在 `app` 上——這就是全域跟區域的實際差別，肉眼要打開子元件檔案才看得出來。
+
+### 5.1 補充三：`components` 選項跟 `template` 屬性的關係
+
+這兩個欄位是寫在**同一個元件定義物件**裡、互相搭配的東西：
+
+```javascript
+export default {
+  components: { ButtonCounter },   // 先「宣告」：我允許用 ButtonCounter 這個子元件
+  template: `<button-counter></button-counter>`  // 才是真正「使用」的地方
+}
+```
+
+- **`components`**：宣告「這個元件的 `template` 裡，允許使用哪些子元件標籤」。
+- **`template`**：這個元件「畫面長什麼樣子」的地方，真正把標籤寫出來、渲染成畫面。
+
+沒有 `components` 宣告過的標籤，就算寫在 `template` 裡，Vue 也不認識它，會被當成一個普通、沒作用的 HTML 標籤。而「區域註冊只有這個元件自己能用」的真正意思，就是 `components` 宣告的子元件，只有在**同一個物件裡的那個 `template`** 才找得到，其他任何物件的 `template`（包括 root app 的、包括其他元件的）都找不到。
+
+對照只有純 HTML、沒有用到其他元件的 `TextOnly.js`：
+```javascript
+export default {
+  template: `<p>這是 TextOnly 元件的段落文字</p>`  // 沒用到別的元件，所以不需要 components 欄位
+}
+```
+`components` 欄位只有在 `template` 裡想用別的元件時才需要宣告。
+
 ## 5.2 元件上的屬性 - props
 
 - **`props`** 是「父元件傳資料給子元件」的管道，子元件在標籤上開放哪些「屬性」可以被外部塞值進來。
